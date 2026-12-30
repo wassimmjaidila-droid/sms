@@ -9,6 +9,23 @@ app.permanent_session_lifetime = 60 * 60 * 24 * 365
 APP_PASSWORD = "W9EAP"
 DB_NAME = "sms_app.db"
 
+BASE_STYLE = """
+<style>
+  body { margin:0; font-family:monospace; background:#1e5aa8; color:#fff; }
+  .topbar { display:flex; align-items:center; justify-content:space-between; background:#123b73; padding:10px 12px; border-bottom:1px solid #0b264a; position:relative; }
+  .burger-btn { font-size:20px; cursor:pointer; user-select:none; padding:2px 8px; border:1px solid #6fa3e6; }
+  #nav-toggle { display:none; }
+  .drawer { display:none; position:absolute; top:100%; left:0; right:0; background:#123b73; border-bottom:1px solid #0b264a; padding:10px 12px; z-index:10; }
+  #nav-toggle:checked + .drawer { display:block; }
+  .drawer a { display:block; color:#fff; padding:6px 0; text-decoration:none; }
+  .wrap { padding:12px; max-width:720px; margin:auto; }
+  .box { background:#17498a; border:1px solid #6fa3e6; padding:10px; margin-bottom:12px; }
+  a { color:#cfe4ff; }
+  input, button { font-family:monospace; padding:5px; margin:3px 0; }
+  .msgs { background:#0f315e; border:1px solid #6fa3e6; padding:8px; max-height:300px; overflow-y:auto; }
+</style>
+"""
+
 def get_db():
     conn = sqlite3.connect(DB_NAME)
     conn.row_factory = sqlite3.Row
@@ -35,17 +52,26 @@ def generate_fr_number():
 LOGIN_HTML = """
 <!DOCTYPE html>
 <html>
-<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connexion</title></head>
-<body style="font-family:monospace; background:#eee; color:#000; padding:10px;">
-<h2>Bonjour, écris le mot de passe</h2>
-{% if error %}<p style="color:red;">{{ error }}</p>{% endif %}
-<form method="POST" action="/login">
-    Mot de passe : <input type="password" name="password" required><br><br>
-    Numéro de téléphone (laisser vide pour générer au hasard) : <br>
-    <input type="text" name="phone" id="phone" placeholder="06XXXXXXXX">
-    <button type="button" onclick="document.getElementById('phone').value='{{ random_num }}'">Générer au hasard</button><br><br>
-    <input type="submit" value="Entrer">
-</form>
+<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connexion</title>""" + BASE_STYLE + """</head>
+<body>
+<div class="topbar">
+  <span>SMS</span>
+  <label for="nav-toggle" class="burger-btn">☰</label>
+  <input type="checkbox" id="nav-toggle">
+  <div class="drawer"><a href="/">Connexion</a></div>
+</div>
+<div class="wrap">
+  <div class="box">
+    <h2>Bonjour, écris le mot de passe</h2>
+    {% if error %}<p style="color:#ffb3b3;">{{ error }}</p>{% endif %}
+    <form method="POST" action="/login">
+      Mot de passe : <input type="password" name="password" required><br>
+      Numéro (vide = aléatoire) : <input type="text" name="phone" id="phone" placeholder="06XXXXXXXX">
+      <button type="button" onclick="document.getElementById('phone').value='{{ random_num }}'">Générer au hasard</button><br>
+      <button type="submit">Entrer</button>
+    </form>
+  </div>
+</div>
 </body>
 </html>
 """
@@ -53,46 +79,64 @@ LOGIN_HTML = """
 HOME_HTML = """
 <!DOCTYPE html>
 <html>
-<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Messagerie - {{ me }}</title></head>
-<body style="font-family:monospace; background:#fff; color:#000; padding:10px;">
-<h3>Mon numéro : {{ me }} | <a href="/logout">Changer de compte</a></h3>
-<hr>
-<h4>1. Ajouter un contact</h4>
-<form method="POST" action="/add_contact">
-    Numéro : <input type="text" name="contact_phone" required size="12">
-    Nom : <input type="text" name="name" required size="12">
-    <button type="submit">Ajouter</button>
-</form>
-<h4>2. Mes contacts</h4>
-<ul>
-{% for c in contacts %}
-    <li><b>{{ c.name }}</b> ({{ c.contact_phone }}) - <a href="/chat/{{ c.contact_phone }}">Discuter</a> | <a href="/call/{{ c.contact_phone }}">Appeler</a></li>
-{% else %}
-    <li>Aucun contact.</li>
-{% endfor %}
-</ul>
-<h4>3. Créer un groupe</h4>
-<form method="POST" action="/create_group">
-    Nom du groupe : <input type="text" name="group_name" required size="15">
-    Numéros : <input type="text" name="members" placeholder="0611...,0722..." size="20">
-    <button type="submit">Créer</button>
-</form>
-<h4>4. Mes groupes</h4>
-<ul>
-{% for g in groups %}
-    <li><b>{{ g.name }}</b> ({{ g.members }}) - <a href="/group/{{ g.id }}">Ouvrir discussion</a></li>
-{% else %}
-    <li>Aucun groupe.</li>
-{% endfor %}
-</ul>
-<h4>5. Historique d'appels (simulés)</h4>
-<ul>
-{% for call in calls %}
-    <li>{{ call.timestamp }} : <b>{{ call.caller }}</b> a appelé <b>{{ call.callee }}</b></li>
-{% else %}
-    <li>Aucun appel.</li>
-{% endfor %}
-</ul>
+<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Messagerie - {{ me }}</title>""" + BASE_STYLE + """</head>
+<body>
+<div class="topbar">
+  <span>{{ me }}</span>
+  <label for="nav-toggle" class="burger-btn">☰</label>
+  <input type="checkbox" id="nav-toggle">
+  <div class="drawer">
+    <a href="/">Accueil</a>
+    <a href="#contacts">Contacts</a>
+    <a href="#groups">Groupes</a>
+    <a href="#calls">Appels</a>
+    <a href="/logout">Changer de compte</a>
+  </div>
+</div>
+<div class="wrap">
+  <div class="box" id="contacts">
+    <h4>Ajouter un contact</h4>
+    <form method="POST" action="/add_contact">
+      <input type="text" name="contact_phone" required size="12" placeholder="Numéro">
+      <input type="text" name="name" required size="12" placeholder="Nom">
+      <button type="submit">Ajouter</button>
+    </form>
+    <h4>Contacts</h4>
+    <ul>
+    {% for c in contacts %}
+      <li><b>{{ c.name }}</b> ({{ c.contact_phone }}) - <a href="/chat/{{ c.contact_phone }}">Discuter</a> | <a href="/call/{{ c.contact_phone }}">Appeler</a></li>
+    {% else %}
+      <li>Aucun contact.</li>
+    {% endfor %}
+    </ul>
+  </div>
+  <div class="box" id="groups">
+    <h4>Créer un groupe</h4>
+    <form method="POST" action="/create_group">
+      <input type="text" name="group_name" required size="15" placeholder="Nom">
+      <input type="text" name="members" placeholder="0611...,0722..." size="20">
+      <button type="submit">Créer</button>
+    </form>
+    <h4>Groupes</h4>
+    <ul>
+    {% for g in groups %}
+      <li><b>{{ g.name }}</b> ({{ g.members }}) - <a href="/group/{{ g.id }}">Ouvrir</a></li>
+    {% else %}
+      <li>Aucun groupe.</li>
+    {% endfor %}
+    </ul>
+  </div>
+  <div class="box" id="calls">
+    <h4>Appels</h4>
+    <ul>
+    {% for call in calls %}
+      <li>{{ call.timestamp }} : <b>{{ call.caller }}</b> → <b>{{ call.callee }}</b></li>
+    {% else %}
+      <li>Aucun appel.</li>
+    {% endfor %}
+    </ul>
+  </div>
+</div>
 </body>
 </html>
 """
@@ -100,23 +144,32 @@ HOME_HTML = """
 CHAT_HTML = """
 <!DOCTYPE html>
 <html>
-<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chat</title></head>
-<body style="font-family:monospace; background:#fff; color:#000; padding:10px;">
-<a href="/">← Retour</a>
-<h3>Discussion : {{ target_name }}</h3>
-<hr>
-<div style="border:1px solid #000; padding:5px; max-height:300px; overflow-y:scroll; background:#f9f9f9;">
-{% for m in messages %}
-    <p style="margin:3px 0;"><b>{{ m.sender }}</b> [{{ m.timestamp }}] : {{ m.content }}</p>
-{% else %}
-    <p>Aucun message.</p>
-{% endfor %}
+<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Chat</title>""" + BASE_STYLE + """</head>
+<body>
+<div class="topbar">
+  <span>{{ target_name }}</span>
+  <label for="nav-toggle" class="burger-btn">☰</label>
+  <input type="checkbox" id="nav-toggle">
+  <div class="drawer">
+    <a href="/">Retour accueil</a>
+    <a href="/logout">Changer de compte</a>
+  </div>
 </div>
-<br>
-<form method="POST">
-    <input type="text" name="content" required style="width:70%;" autofocus placeholder="Message...">
-    <button type="submit">Envoyer</button>
-</form>
+<div class="wrap">
+  <div class="box">
+    <div class="msgs">
+    {% for m in messages %}
+      <p style="margin:3px 0;"><b>{{ m.sender }}</b> [{{ m.timestamp }}] : {{ m.content }}</p>
+    {% else %}
+      <p>Aucun message.</p>
+    {% endfor %}
+    </div>
+    <form method="POST">
+      <input type="text" name="content" required style="width:72%;" autofocus placeholder="Message...">
+      <button type="submit">Envoyer</button>
+    </form>
+  </div>
+</div>
 </body>
 </html>
 """
@@ -196,7 +249,7 @@ def call_contact(target):
     conn.execute("INSERT INTO calls (caller, callee) VALUES (?, ?)", (me, target))
     conn.commit()
     conn.close()
-    return f"<body style='font-family:monospace;padding:10px;'><h2>Appel en cours vers {target}...</h2><a href='/'>Retour</a></body>"
+    return f"<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width, initial-scale=1'>{BASE_STYLE}</head><body><div class='wrap'><div class='box'><h2>Appel en cours vers {target}...</h2><a href='/'>Retour</a></div></div></body></html>"
 
 @app.route("/chat/<target>", methods=["GET", "POST"])
 def chat(target):
