@@ -38,4 +38,4 @@ def init_db():
     conn = get_db()
     c = conn.cursor()
     c.execute("CREATE TABLE IF NOT EXISTS users (phone TEXT PRIMARY KEY, name TEXT, avatar_mime TEXT, avatar_b64 TEXT)")
-    c.
+  
