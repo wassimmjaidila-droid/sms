@@ -1,6 +1,7 @@
-from flask import Flask, request, session, redirect, render_template_string
+from flask import Flask, request, session, redirect, render_template_string, Response
 import sqlite3
 import random
+import base64
 import os
 
 app = Flask(__name__)
@@ -8,6 +9,7 @@ app.secret_key = os.environ.get("SECRET_KEY", "cle_secrete_w9eap_sms_app")
 app.permanent_session_lifetime = 60 * 60 * 24 * 365
 APP_PASSWORD = "W9EAP"
 DB_NAME = "sms_app.db"
+MAX_AVATAR_BYTES = 1_500_000
 
 BASE_STYLE = """
 <style>
@@ -23,6 +25,7 @@ BASE_STYLE = """
   a { color:#cfe4ff; }
   input, button { font-family:monospace; padding:5px; margin:3px 0; }
   .msgs { background:#0f315e; border:1px solid #6fa3e6; padding:8px; max-height:300px; overflow-y:auto; }
+  .avatar { width:36px; height:36px; object-fit:cover; border:1px solid #cfe4ff; vertical-align:middle; }
 </style>
 """
 
@@ -34,11 +37,15 @@ def get_db():
 def init_db():
     conn = get_db()
     c = conn.cursor()
-    c.execute("CREATE TABLE IF NOT EXISTS users (phone TEXT PRIMARY KEY)")
+    c.execute("CREATE TABLE IF NOT EXISTS users (phone TEXT PRIMARY KEY, name TEXT, avatar_mime TEXT, avatar_b64 TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS contacts (owner TEXT, contact_phone TEXT, name TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS groups (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, members TEXT)")
     c.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT, receiver TEXT, content TEXT, is_group INTEGER DEFAULT 0, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)")
     c.execute("CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTOINCREMENT, caller TEXT, callee TEXT, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)")
+    cols = [r["name"] for r in c.execute("PRAGMA table_info(users)").fetchall()]
+    for col in ("name", "avatar_mime", "avatar_b64"):
+        if col not in cols:
+            c.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
     conn.commit()
     conn.close()
 
@@ -58,18 +65,51 @@ LOGIN_HTML = """
   <span>SMS</span>
   <label for="nav-toggle" class="burger-btn">☰</label>
   <input type="checkbox" id="nav-toggle">
-  <div class="drawer"><a href="/">Connexion</a></div>
+  <div class="drawer">
+    <a href="/">Connexion</a>
+    <a href="/register">Créer un nouveau compte</a>
+  </div>
 </div>
 <div class="wrap">
   <div class="box">
-    <h2>Bonjour, écris le mot de passe</h2>
+    <h2>Connexion</h2>
     {% if error %}<p style="color:#ffb3b3;">{{ error }}</p>{% endif %}
     <form method="POST" action="/login">
-      Mot de passe : <input type="password" name="password" required><br>
-      Numéro (vide = aléatoire) : <input type="text" name="phone" id="phone" placeholder="06XXXXXXXX">
-      <button type="button" onclick="document.getElementById('phone').value='{{ random_num }}'">Générer au hasard</button><br>
+      Identifiant : <input type="text" name="identifier" value="{{ identifier_val }}" required placeholder="06XXXXXXXX"><br>
       <button type="submit">Entrer</button>
     </form>
+    <hr>
+    <form method="GET" action="/register">
+      <button type="submit">Créer un nouveau compte</button>
+    </form>
+  </div>
+</div>
+</body>
+</html>
+"""
+
+REGISTER_HTML = """
+<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nouveau compte</title>""" + BASE_STYLE + """</head>
+<body>
+<div class="topbar">
+  <span>Nouveau compte</span>
+  <label for="nav-toggle" class="burger-btn">☰</label>
+  <input type="checkbox" id="nav-toggle">
+  <div class="drawer"><a href="/">Retour connexion</a></div>
+</div>
+<div class="wrap">
+  <div class="box">
+    <h2>Créer un nouveau compte</h2>
+    {% if error %}<p style="color:#ffb3b3;">{{ error }}</p>{% endif %}
+    <form method="POST" action="/register" enctype="multipart/form-data">
+      Code : <input type="password" name="code" required><br>
+      Nom (optionnel) : <input type="text" name="name" placeholder="Ton nom"><br>
+      Photo de profil (optionnel) : <input type="file" name="avatar" accept="image/*"><br>
+      <button type="submit">Créer le compte</button>
+    </form>
+    <p><a href="/">Déjà un compte ? Se connecter</a></p>
   </div>
 </div>
 </body>
@@ -82,7 +122,10 @@ HOME_HTML = """
 <head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Messagerie - {{ me }}</title>""" + BASE_STYLE + """</head>
 <body>
 <div class="topbar">
-  <span>{{ me }}</span>
+  <span>
+    {% if has_avatar %}<img src="/avatar/{{ me }}" class="avatar" alt="">{% endif %}
+    <b>{{ display_name }}</b> ({{ me }})
+  </span>
   <label for="nav-toggle" class="burger-btn">☰</label>
   <input type="checkbox" id="nav-toggle">
   <div class="drawer">
@@ -97,7 +140,7 @@ HOME_HTML = """
   <div class="box" id="contacts">
     <h4>Ajouter un contact</h4>
     <form method="POST" action="/add_contact">
-      <input type="text" name="contact_phone" required size="12" placeholder="Numéro">
+      <input type="text" name="contact_phone" required size="12" placeholder="Identifiant / Numéro">
       <input type="text" name="name" required size="12" placeholder="Nom">
       <button type="submit">Ajouter</button>
     </form>
@@ -177,31 +220,76 @@ CHAT_HTML = """
 @app.route("/")
 def index():
     if not session.get("trusted") or not session.get("phone"):
-        return render_template_string(LOGIN_HTML, error=None, random_num=generate_fr_number())
+        return render_template_string(LOGIN_HTML, error=None, identifier_val="")
     me = session["phone"]
     conn = get_db()
+    user = conn.execute("SELECT phone, name, avatar_b64 FROM users WHERE phone=?", (me,)).fetchone()
     contacts = conn.execute("SELECT * FROM contacts WHERE owner=?", (me,)).fetchall()
     all_groups = conn.execute("SELECT * FROM groups").fetchall()
     my_groups = [g for g in all_groups if me in g["members"].split(",")]
     calls = conn.execute("SELECT * FROM calls WHERE caller=? OR callee=? ORDER BY id DESC LIMIT 15", (me, me)).fetchall()
     conn.close()
-    return render_template_string(HOME_HTML, me=me, contacts=contacts, groups=my_groups, calls=calls)
+    display_name = (user["name"] if user and user["name"] else me)
+    has_avatar = bool(user and user["avatar_b64"])
+    return render_template_string(HOME_HTML, me=me, display_name=display_name, has_avatar=has_avatar, contacts=contacts, groups=my_groups, calls=calls)
 
-@app.route("/login", methods=["POST"])
-def login():
-    pwd = request.form.get("password", "").strip()
-    phone = request.form.get("phone", "").strip()
-    if pwd != APP_PASSWORD:
-        return render_template_string(LOGIN_HTML, error="Mot de passe incorrect.", random_num=generate_fr_number())
-    if not phone:
-        phone = generate_fr_number()
+@app.route("/avatar/<phone>")
+def avatar(phone):
     conn = get_db()
-    conn.execute("INSERT OR IGNORE INTO users (phone) VALUES (?)", (phone,))
+    user = conn.execute("SELECT avatar_mime, avatar_b64 FROM users WHERE phone=?", (phone,)).fetchone()
+    conn.close()
+    if not user or not user["avatar_b64"]:
+        return "", 404
+    raw = base64.b64decode(user["avatar_b64"])
+    return Response(raw, mimetype=user["avatar_mime"] or "image/jpeg")
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if request.method == "GET":
+        return render_template_string(REGISTER_HTML, error=None)
+
+    code = request.form.get("code", "").strip()
+    name = request.form.get("name", "").strip() or None
+    if code != APP_PASSWORD:
+        return render_template_string(REGISTER_HTML, error="Code incorrect.")
+
+    avatar_mime = None
+    avatar_b64 = None
+    file = request.files.get("avatar")
+    if file and file.filename:
+        data = file.read(MAX_AVATAR_BYTES + 1)
+        if len(data) > MAX_AVATAR_BYTES:
+            return render_template_string(REGISTER_HTML, error="Image trop lourde (max 1,5 Mo).")
+        avatar_mime = file.mimetype if (file.mimetype and file.mimetype.startswith("image/")) else "image/jpeg"
+        avatar_b64 = base64.b64encode(data).decode("ascii")
+
+    conn = get_db()
+    phone = generate_fr_number()
+    while conn.execute("SELECT 1 FROM users WHERE phone=?", (phone,)).fetchone():
+        phone = generate_fr_number()
+    conn.execute(
+        "INSERT INTO users (phone, name, avatar_mime, avatar_b64) VALUES (?, ?, ?, ?)",
+        (phone, name, avatar_mime, avatar_b64),
+    )
     conn.commit()
     conn.close()
+
     session.permanent = True
     session["trusted"] = True
     session["phone"] = phone
+    return redirect("/")
+
+@app.route("/login", methods=["POST"])
+def login():
+    identifier = request.form.get("identifier", "").strip()
+    conn = get_db()
+    user = conn.execute("SELECT phone FROM users WHERE phone=?", (identifier,)).fetchone()
+    conn.close()
+    if not user:
+        return render_template_string(LOGIN_HTML, error="Identifiant introuvable.", identifier_val=identifier)
+    session.permanent = True
+    session["trusted"] = True
+    session["phone"] = identifier
     return redirect("/")
 
 @app.route("/logout")
