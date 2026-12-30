@@ -38,4 +38,85 @@ def init_db():
     conn = get_db()
     c = conn.cursor()
     c.execute("CREATE TABLE IF NOT EXISTS users (phone TEXT PRIMARY KEY, name TEXT, avatar_mime TEXT, avatar_b64 TEXT)")
-  
+    c.execute("CREATE TABLE IF NOT EXISTS contacts (owner TEXT, contact_phone TEXT, name TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS groups (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, members TEXT)")
+    c.execute("CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT, receiver TEXT, content TEXT, is_group INTEGER DEFAULT 0, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)")
+    c.execute("CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTOINCREMENT, caller TEXT, callee TEXT, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)")
+    cols = [r["name"] for r in c.execute("PRAGMA table_info(users)").fetchall()]
+    for col in ("name", "avatar_mime", "avatar_b64"):
+        if col not in cols:
+            c.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
+    conn.commit()
+    conn.close()
+
+init_db()
+
+def generate_fr_number():
+    prefix = random.choice(["06", "07"])
+    rest = "".join([str(random.randint(0, 9)) for _ in range(8)])
+    return f"{prefix}{rest}"
+
+LOGIN_HTML = """
+<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connexion</title>""" + BASE_STYLE + """</head>
+<body>
+<div class="topbar">
+  <span>SMS</span>
+  <label for="nav-toggle" class="burger-btn">☰</label>
+  <input type="checkbox" id="nav-toggle">
+  <div class="drawer">
+    <a href="/">Connexion</a>
+    <a href="/register">Créer un nouveau compte</a>
+  </div>
+</div>
+<div class="wrap">
+  <div class="box">
+    <h2>Connexion</h2>
+    {% if error %}<p style="color:#ffb3b3;">{{ error }}</p>{% endif %}
+    <form method="POST" action="/login">
+      Identifiant : <input type="text" name="identifier" value="{{ identifier_val }}" required placeholder="06XXXXXXXX"><br>
+      <button type="submit">Entrer</button>
+    </form>
+    <hr>
+    <form method="GET" action="/register">
+      <button type="submit">Créer un nouveau compte</button>
+    </form>
+  </div>
+</div>
+</body>
+</html>
+"""
+
+REGISTER_HTML = """
+<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Nouveau compte</title>""" + BASE_STYLE + """</head>
+<body>
+<div class="topbar">
+  <span>Nouveau compte</span>
+  <label for="nav-toggle" class="burger-btn">☰</label>
+  <input type="checkbox" id="nav-toggle">
+  <div class="drawer"><a href="/">Retour connexion</a></div>
+</div>
+<div class="wrap">
+  <div class="box">
+    <h2>Créer un nouveau compte</h2>
+    {% if error %}<p style="color:#ffb3b3;">{{ error }}</p>{% endif %}
+    <form method="POST" action="/register" enctype="multipart/form-data">
+      Code : <input type="password" name="code" required><br>
+      Nom (optionnel) : <input type="text" name="name" placeholder="Ton nom"><br>
+      Photo de profil (optionnel) : <input type="file" name="avatar" accept="image/*"><br>
+      <button type="submit">Créer le compte</button>
+    </form>
+    <p><a href="/">Déjà un compte ? Se connecter</a></p>
+  </div>
+</div>
+</body>
+</html>
+"""
+
+HOME_HTML = """
+<!DOCTYPE html>
+<html>
+<head><meta name="viewport" content="width=device-width, initial-scale=1
